@@ -108,7 +108,10 @@ h2{font-size:16px;color:var(--white);font-weight:600;margin:18px 0 8px}
 <script>
 const SUPABASE_URL = "https://csroamdnrpcrhukshkgz.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNzcm9hbWRucnBjcmh1a3Noa2d6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUwNTMzOTEsImV4cCI6MjA5MDYyOTM5MX0.jFagM2Qjvcrd0ClTeO7GtNws2cvezzgwoy4AxRd8Pq8";
-const ONLINE_MINUTES = 10; // un PC envoie un "bonjour" toutes les 5 min : au-dela de 10 min, KINO est considere ferme
+// Un PC envoie un "bonjour" toutes les heures (et "je ferme" quand on quitte KINO).
+// Au-dela de 90 min sans bonjour ni "je ferme" : PC silencieux (panne, coupure internet, arret force) -> a verifier.
+// (Les PC en 1.0.25 ou avant envoient encore un bonjour toutes les 5 min : ils restent bien affiches.)
+const ONLINE_MINUTES = 90;
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
 let timer = null;
@@ -192,7 +195,8 @@ async function loadDevices() {
   if (res.error) { $("updated").textContent = "Impossible de lire les PC."; return; }
   const list = res.data || [];
   const now = Date.now();
-  const open = (d) => now - new Date(d.last_seen).getTime() < ONLINE_MINUTES * 60 * 1000;
+  const closed = (d) => !!d.closed_at; // "je ferme" recu (efface au bonjour suivant)
+  const open = (d) => !closed(d) && now - new Date(d.last_seen).getTime() < ONLINE_MINUTES * 60 * 1000;
   const latest = list.reduce((v, d) => (cmpVer(d.app_version, v) > 0 ? d.app_version : v), "0");
   const upToDate = list.filter((d) => cmpVer(d.app_version, latest) === 0).length;
   const complete = list.filter((d) => d.videos_total != null && d.videos_have === d.videos_total).length;
@@ -204,7 +208,11 @@ async function loadDevices() {
   $("empty").classList.toggle("hidden", list.length > 0);
   $("rows").innerHTML = list.map((d) => {
     const on = open(d);
-    const dot = on ? "var(--ok)" : (now - new Date(d.last_seen).getTime() < 7 * 864e5 ? "var(--warn)" : "#7a8a94");
+    const off = closed(d);
+    // vert = KINO ouvert ; gris = KINO ferme (QUITTER, Alt+F4) ; orange = silencieux, a verifier
+    const dot = on ? "var(--ok)" : off ? "#7a8a94" : "var(--warn)";
+    const etat = on ? "KINO ouvert" : off ? "Fermé" : "Silencieux";
+    const seen = off ? d.closed_at : d.last_seen;
     const full = d.videos_total != null && d.videos_have === d.videos_total;
     const missing = Array.isArray(d.videos_missing) ? d.videos_missing : [];
     let vid = "-";
@@ -215,9 +223,9 @@ async function loadDevices() {
     const old = cmpVer(d.app_version, latest) < 0 ? '<span class="sub" style="color:var(--warn)">pas à jour</span>' : "";
     return "<tr>" +
       '<td><span class="name" data-id="' + esc(d.device_id) + '" data-name="' + esc(d.name || "") + '">' + esc(d.name || "PC sans nom") + '</span><span class="sub">' + esc(d.device_id.slice(0, 8)) + " · " + esc(d.os || "") + "</span></td>" +
-      '<td><span class="dot" style="background:' + dot + '"></span>' + (on ? "KINO ouvert" : "Fermé") + "</td>" +
+      '<td><span class="dot" style="background:' + dot + '"></span>' + etat + (!on && !off ? '<span class="sub" style="color:var(--warn)">à vérifier</span>' : "") + "</td>" +
       "<td>" + esc(d.app_version || "-") + old + "</td>" +
-      "<td>" + esc(ago(d.last_seen)) + "</td>" +
+      "<td>" + esc(ago(seen)) + "</td>" +
       "<td>" + vid + "</td>" +
       '<td class="hide-m">' + (d.disk_free_gb != null ? esc(d.disk_free_gb) + " Go" : "-") + "</td>" +
       '<td><button class="rm" data-del="' + esc(d.device_id) + '">Retirer</button></td>' +
