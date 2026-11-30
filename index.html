@@ -35,6 +35,11 @@ tr:last-child td{border-bottom:0}
 .name{cursor:pointer;border-bottom:1px dashed var(--muted)}
 .cab{cursor:pointer;display:inline-block;border:1px solid var(--cyan);border-radius:8px;padding:2px 8px;color:var(--white)}
 .cab.vide{border:1px dashed var(--line);color:var(--muted)}
+.cabsel,.numsel{background:transparent;color:var(--white);border:1px solid var(--cyan);border-radius:8px;padding:3px 6px;font:inherit;font-size:13px;max-width:170px}
+.cabsel option,.numsel option{color:#000}
+.cabsel.vide{border:1px dashed var(--line);color:var(--muted)}
+.numsel{margin-top:4px;max-width:110px}
+.numsel:disabled{opacity:.35}
 .rm{background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px;text-decoration:underline;padding:0}
 details summary{cursor:pointer;color:var(--muted);font-size:12px}
 details div{font-size:12px;color:var(--muted);word-break:break-all;margin-top:4px}
@@ -83,7 +88,7 @@ h2{font-size:16px;color:var(--white);font-weight:600;margin:18px 0 8px}
     </div>
     <div class="tools"><span id="updated"></span><span>Cliquez sur le nom d'un PC pour le renommer</span></div>
     <table>
-      <thead><tr><th>PC</th><th>Cabinet <span style="color:var(--cyan)">(vu par les patients)</span></th><th>État</th><th>Version</th><th>Dernière connexion</th><th>Vidéos</th><th class="hide-m">Disque libre</th><th></th></tr></thead>
+      <thead><tr><th>PC</th><th>Cabinet · écran <span style="color:var(--cyan)">(vu par les patients)</span></th><th>État</th><th>Version</th><th>Dernière connexion</th><th>Vidéos</th><th class="hide-m">Disque libre</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="empty" class="empty hidden">Aucun PC enregistré pour l'instant. Un PC apparaît ici dès qu'il lance KINO avec internet.</div>
@@ -208,6 +213,9 @@ async function loadDevices() {
   $("kVer").textContent = upToDate + " sur " + list.length;
   $("kVid").textContent = complete + " sur " + list.length;
   $("empty").classList.toggle("hidden", list.length > 0);
+  // cabinets deja crees : on CHOISIT dans la liste (meme nom exact = meme cabinet = agenda commun dans l'app)
+  const cabinets = [...new Set(list.map((d) => (d.cabinet_name || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+  devicesCache = list;
   $("rows").innerHTML = list.map((d) => {
     const on = open(d);
     const off = closed(d);
@@ -225,7 +233,14 @@ async function loadDevices() {
     const old = cmpVer(d.app_version, latest) < 0 ? '<span class="sub" style="color:var(--warn)">pas à jour</span>' : "";
     return "<tr>" +
       '<td><span class="name" data-id="' + esc(d.device_id) + '" data-name="' + esc(d.name || "") + '">' + esc(d.name || "PC sans nom") + '</span><span class="sub">' + esc(d.device_id.slice(0, 8)) + " · " + esc(d.os || "") + "</span></td>" +
-      '<td><span class="cab' + (d.cabinet_name ? "" : " vide") + '" data-cab-id="' + esc(d.device_id) + '" data-cab="' + esc(d.cabinet_name || "") + '">' + esc(d.cabinet_name || "+ Nom du cabinet") + "</span></td>" +
+      '<td><select class="cabsel' + (d.cabinet_name ? "" : " vide") + '" data-id="' + esc(d.device_id) + '">' +
+        '<option value=""' + (d.cabinet_name ? "" : " selected") + '>— Aucun cabinet —</option>' +
+        cabinets.map((c) => '<option value="' + esc(c) + '"' + (c === (d.cabinet_name || "").trim() ? " selected" : "") + ">" + esc(c) + "</option>").join("") +
+        '<option value="__new__">+ Nouveau cabinet…</option></select><br>' +
+        '<select class="numsel" data-id="' + esc(d.device_id) + '"' + (d.cabinet_name ? "" : " disabled") + ">" +
+        '<option value=""' + (d.screen_number ? "" : " selected") + ">Écran n° —</option>" +
+        [1, 2, 3, 4, 5, 6].map((n) => '<option value="' + n + '"' + (d.screen_number === n ? " selected" : "") + ">Écran " + n + "</option>").join("") +
+        "</select></td>" +
       '<td><span class="dot" style="background:' + dot + '"></span>' + etat + (!on && !off ? '<span class="sub" style="color:var(--warn)">à vérifier</span>' : "") + "</td>" +
       "<td>" + esc(d.app_version || "-") + old + "</td>" +
       "<td>" + esc(ago(seen)) + "</td>" +
@@ -238,16 +253,6 @@ async function loadDevices() {
 }
 
 $("rows").addEventListener("click", async (e) => {
-  // nom du cabinet : affiche aux patients dans l'app (« au Cabinet Ségur, sur KINO »)
-  const cab = e.target.closest(".cab");
-  if (cab) {
-    const next = prompt("Nom du cabinet (affiché aux patients, par exemple « Cabinet Ségur ») :", cab.dataset.cab || "");
-    if (next === null) return;
-    const res = await sb.from("pc_devices").update({ cabinet_name: next.trim() || null }).eq("device_id", cab.dataset.cabId);
-    if (res.error) alert("Impossible d'enregistrer le nom du cabinet.");
-    loadDevices();
-    return;
-  }
   const name = e.target.closest(".name");
   if (name) {
     const next = prompt("Nom de ce PC (par exemple « Cabinet Lyon ») :", name.dataset.name || "");
@@ -259,6 +264,44 @@ $("rows").addEventListener("click", async (e) => {
   const del = e.target.closest("[data-del]");
   if (del && confirm("Retirer ce PC de la liste ? (il réapparaîtra s'il relance KINO avec internet)")) {
     await sb.from("pc_devices").delete().eq("device_id", del.dataset.del);
+    loadDevices();
+  }
+});
+
+// Cabinet (liste) et numero d'ecran : deux ecrans du meme cabinet ne peuvent pas avoir le meme numero
+let devicesCache = [];
+function nextFreeScreen(cabinet, exceptId) {
+  const used = devicesCache.filter((x) => x.device_id !== exceptId && (x.cabinet_name || "").trim() === cabinet).map((x) => x.screen_number);
+  for (let n = 1; n <= 6; n++) if (!used.includes(n)) return n;
+  return null;
+}
+$("rows").addEventListener("change", async (e) => {
+  const cs = e.target.closest(".cabsel");
+  if (cs) {
+    let cab = cs.value;
+    if (cab === "__new__") {
+      const typed = prompt("Nom du nouveau cabinet (affiché aux patients, par exemple « Cabinet Ségur ») :", "");
+      if (typed === null || !typed.trim()) { loadDevices(); return; }
+      cab = typed.trim();
+      const same = [...new Set(devicesCache.map((x) => (x.cabinet_name || "").trim()).filter(Boolean))].find((c) => c.toLowerCase() === cab.toLowerCase());
+      if (same) cab = same; // deja existant (majuscules pres) : on reprend le meme nom exact
+    }
+    const upd = cab ? { cabinet_name: cab, screen_number: nextFreeScreen(cab, cs.dataset.id) } : { cabinet_name: null, screen_number: null };
+    const res = await sb.from("pc_devices").update(upd).eq("device_id", cs.dataset.id);
+    if (res.error) alert("Impossible d'enregistrer le cabinet.");
+    loadDevices();
+    return;
+  }
+  const ns = e.target.closest(".numsel");
+  if (ns) {
+    const me = devicesCache.find((x) => x.device_id === ns.dataset.id);
+    const num = ns.value ? Number(ns.value) : null;
+    if (num && me) {
+      const taken = devicesCache.find((x) => x.device_id !== me.device_id && (x.cabinet_name || "").trim() === (me.cabinet_name || "").trim() && x.screen_number === num);
+      if (taken) { alert("L'écran " + num + " existe déjà dans ce cabinet (" + (taken.name || taken.device_id.slice(0, 8)) + "). Choisissez un autre numéro."); loadDevices(); return; }
+    }
+    const res = await sb.from("pc_devices").update({ screen_number: num }).eq("device_id", ns.dataset.id);
+    if (res.error) alert("Impossible d'enregistrer le numéro d'écran.");
     loadDevices();
   }
 });
